@@ -1,0 +1,211 @@
+' ============================================================
+' ModelOps.sbp - 操作の対象（Model.Current）へのページ・拡大・回転と、使えるかの判定
+'
+' g_model（ViewerModel）は project1.abp が Dim する。
+' ============================================================
+
+Function CurDoc() As *DocFile
+    CurDoc = g_model.Current()
+End Function
+
+' ページ・拡大・回転の対象（動画なら 0）
+Function CurPic() As *DocFile
+    CurPic = CurDoc()
+    If MovieDoc(CurPic) Then CurPic = 0
+End Function
+
+Function MovieDoc(d As *DocFile) As Long
+    MovieDoc = FALSE
+    If d <> 0 Then MovieDoc = (d->Kind = DOC_MOVIE)
+End Function
+
+Function CanNext() As Long
+    Dim d As *DocFile
+    d = CurPic()
+    CanNext = FALSE
+    If d <> 0 Then CanNext = (d->StepIndex() < d->StepCount() - 1)
+End Function
+
+Function CanPrevious() As Long
+    Dim d As *DocFile
+    d = CurPic()
+    CanPrevious = FALSE
+    If d <> 0 Then CanPrevious = (d->StepIndex() > 0)
+End Function
+
+Function CanZoomIn() As Long
+    Dim d As *DocFile
+    d = CurPic()
+    CanZoomIn = FALSE
+    If d <> 0 Then CanZoomIn = (d->Zoom.Rate < ZOOM_MAX - 0.0001)
+End Function
+
+Function CanZoomOut() As Long
+    Dim d As *DocFile
+    d = CurPic()
+    CanZoomOut = FALSE
+    If d <> 0 Then CanZoomOut = (d->Zoom.Rate > 1.0001)
+End Function
+
+Function HasDoc() As Long
+    HasDoc = (CurPic() <> 0)
+End Function
+
+' ページを i（0 から）にする
+Sub DoSetPage(i As Long)
+    Dim d As *DocFile
+    d = CurPic()
+    If d <> 0 Then d->SetPage(i)
+End Sub
+
+' n だけ進める（負なら戻す）。半ページずつ表示なら半ページずつ
+Sub DoPageBy(n As Long)
+    Dim d As *DocFile
+    d = CurPic()
+    If d <> 0 Then d->SetStep(d->StepIndex() + n)
+End Sub
+
+' 最後へ（半ページずつ表示なら最後のページの下半分）
+Sub DoLastPage()
+    Dim d As *DocFile
+    d = CurPic()
+    If d <> 0 Then d->SetStep(d->StepCount() - 1)
+End Sub
+
+' 半ページずつ表示を切り替える（どのファイルも上半分から）
+Sub DoSetHalfPage(b As Long)
+    Dim i As Long, d As *DocFile
+    g_halfPage = b
+    For i = 0 To g_model.Count() - 1
+        d = g_model.FileAt(i)
+        d->ResetHalf()
+    Next
+End Sub
+
+Sub DoZoomIn()
+    Dim d As *DocFile
+    d = CurPic()
+    If d <> 0 Then d->Zoom.ZoomIn()
+End Sub
+
+Sub DoZoomOut()
+    Dim d As *DocFile
+    d = CurPic()
+    If d <> 0 Then d->Zoom.ZoomOut()
+End Sub
+
+Sub DoSetRate(r As Double)
+    Dim d As *DocFile
+    d = CurPic()
+    If d <> 0 Then d->Zoom.SetRate(r)
+End Sub
+
+' w x h の窓の幅に合わせる
+Sub DoFitWidth(w As Long, h As Long)
+    Dim d As *DocFile
+    d = CurPic()
+    If d <> 0 Then d->Zoom.FitWidth(d->Ratio(), w, h)
+End Sub
+
+Sub DoRotate(deg As Long)
+    Dim d As *DocFile
+    d = CurPic()
+    If d <> 0 Then d->Rotate(deg)
+End Sub
+
+' w x h の窓でホイールを回した（ctrl なら拡大・縮小、そうでなければ上下に送る）
+Sub DoWheel(d As *DocFile, w As Long, h As Long, delta As Long, mx As Long, my As Long, ctrl As Long)
+    If d = 0 Then Exit Sub
+    If ctrl Then
+        d->Zoom.WheelZoom(d->Ratio(), w, h, delta, mx, my)
+    Else
+        d->Zoom.WheelScroll(delta)
+    End If
+End Sub
+
+' 拡大率の表示（"150%"）。無ければ ""
+Function RateText() As String
+    Dim d As *DocFile
+    d = CurPic()
+    RateText = ""
+    If d <> 0 Then RateText = Str$(DRound(d->Zoom.Rate * 100)) + "%"
+End Function
+
+' ページの表示（"3 / 10"、半ページずつ表示なら "3 / 10 ページ（上半分）"）。動かせなければ ""
+Function PageText() As String
+    Dim d As *DocFile
+    d = CurPic()
+    PageText = ""
+    If CanNext() = 0 And CanPrevious() = 0 Then Exit Function
+    PageText = Str$(d->PageIndex() + 1) + " / " + Str$(d->PageCount())
+    If d->IsHalf() = 0 Then Exit Function
+    If d->IsLowerHalf() Then PageText = PageText + " ページ（下半分）" Else PageText = PageText + " ページ（上半分）"
+End Function
+
+' d を w x h に描いた絵（背景 bg）。d が 0 なら背景だけ。呼んだ側が DeleteObject する
+Function RenderDoc(d As *DocFile, w As Long, h As Long, bg As DWord) As HBITMAP
+    Dim bits As VoidPtr, hb As HBITMAP
+    hb = ViewerCreateDib(w, h, bits)
+    DrawOnDib(d, hb, bits, w, h, bg)
+    RenderDoc = hb
+End Function
+
+' DIB hb（画素 bits）に背景と d を描く
+Sub DrawOnDib(d As *DocFile, hb As HBITMAP, bits As VoidPtr, w As Long, h As Long, bg As DWord)
+    Dim dc As HDC, prevObj As HANDLE
+    dc = CreateCompatibleDC(0)
+    prevObj = SelectObject(dc, hb)
+    FillBg(dc, w, h, bg)
+    If d <> 0 Then d->Draw(dc, bits, w, h)
+    SelectObject(dc, prevObj)
+    DeleteDC(dc)
+End Sub
+
+Sub FillBg(dc As HDC, w As Long, h As Long, bg As DWord)
+    Dim rc As RECT, br As HBRUSH
+    rc.left = 0 : rc.top = 0 : rc.right = w : rc.bottom = h
+    br = CreateSolidBrush(bg)
+    FillRect(dc, rc, br)
+    DeleteObject(br)
+    GdiFlush()
+End Sub
+
+' hb（w x h）を hdc の (x, y) に写す
+Sub BlitBitmap(hdc As HDC, hb As HBITMAP, x As Long, y As Long, w As Long, h As Long)
+    Dim dc As HDC, prevObj As HANDLE
+    dc = CreateCompatibleDC(hdc)
+    prevObj = SelectObject(dc, hb)
+    BitBlt(hdc, x, y, w, h, dc, 0, 0, SRCCOPY)
+    SelectObject(dc, prevObj)
+    DeleteDC(dc)
+End Sub
+
+' ステータスに出すスクリーンの様子
+Function ScreenStateText() As String
+    ScreenStateText = "（非表示）"
+    If g_screen.IsShown() = 0 Then Exit Function
+    ScreenStateText = "（ウインドウ）"
+    If g_screen.IsFullScreen() Then ScreenStateText = "（フルスクリーン: モニター " + Str$(g_screen.Monitor + 1) + "）"
+End Function
+
+' プレビューの場所（クライアントの座標）
+Sub PreviewRect(ByRef x As Long, ByRef y As Long, ByRef w As Long, ByRef h As Long)
+    Dim sw As Long, sh As Long
+    g_screen.ClientSize(sw, sh)
+    x = g_pvX : y = g_pvY : w = g_pvW
+    h = g_pvW * sh \ sw
+    If h > g_pvHMax Then h = g_pvHMax : w = g_pvHMax * sw \ sh : x = g_pvX + (g_pvW - w) \ 2
+    If w < 1 Then w = 1
+    If h < 1 Then h = 1
+End Sub
+
+' プレビューの周りを消して、枠を描く（大きさが変わったときの残りを消す）
+Sub PaintPreviewFrame(hdc As HDC, x As Long, y As Long, w As Long, h As Long)
+    Dim rc As RECT
+    rc.left = g_pvX - 2 : rc.top = g_pvY - 2 : rc.right = g_pvX + g_pvW + 2 : rc.bottom = g_pvY + g_pvHMax + 2
+    ExcludeClipRect(hdc, x, y, x + w, y + h)
+    FillRect(hdc, rc, (COLOR_BTNFACE + 1) As HBRUSH)
+    SelectClipRgn(hdc, 0)
+    rc.left = x - 1 : rc.top = y - 1 : rc.right = x + w + 1 : rc.bottom = y + h + 1
+    FrameRect(hdc, rc, GetStockObject(GRAY_BRUSH) As HBRUSH)
+End Sub

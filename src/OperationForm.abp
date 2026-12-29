@@ -1,0 +1,572 @@
+' ============================================================
+' OperationForm - 操作画面（frmOperation 相当）
+'
+' 左にファイルの一覧、真ん中にスクリーンのプレビュー、右にページ・拡大・回転・動画のボタン。
+' プレビューは WM_PAINT で描き、つかんで動かす・ホイールで送る（Ctrl で拡大）。
+' ファイルは「追加」のほか、窓へのドロップでも足せる。
+' ============================================================
+
+Const PV_X = 240                    ' プレビューの場所（96 dpi、窓が一番小さいとき。縦横の比はスクリーンに合わせる）
+Const PV_Y = 52
+Const PV_W = 360
+Const PV_HMAX = 270
+Const OP_MIN_W = 900                ' 窓の一番小さい大きさ（96 dpi）と、そのときのクライアント
+Const OP_MIN_H = 600
+Const OP_CLIENT_W = 884
+Const OP_CLIENT_H = 528
+
+Dim g_pvX As Long                   ' 今のプレビューの場所（画素。LayoutPreview が決める）
+Dim g_pvY As Long
+Dim g_pvW As Long
+Dim g_pvHMax As Long
+
+Class OperationForm
+    Inherits Form
+Private
+    FilesList As ListBox
+    MoveUpButton As Button
+    MoveDownButton As Button
+    SelectAllButton As Button
+    DeselectButton As Button
+    DeleteButton As Button
+    OpenButton As Button
+    PreviewLabel As Label
+    FileInfoLabel As Label
+    PageLabel As Label
+    ZoomRateLabel As Label
+    StatusLabel As Label
+    ScreenGroup As GroupBox
+    ShowButton As Button
+    CloseScreenButton As Button
+    BackgroundButton As Button
+    AutoCheck As CheckBox
+    Rot000Button As Button
+    Rot090Button As Button
+    Rot180Button As Button
+    Rot270Button As Button
+    ViewAllButton As Button
+    FitButton As Button
+    ZoomInButton As Button
+    ZoomOutButton As Button
+    FirstButton As Button
+    PrevButton As Button
+    NextButton As Button
+    LastButton As Button
+    HalfCheck As CheckBox
+    PlayButton As Button
+    PauseButton As Button
+    StopButton As Button
+    SeekBar As TrackBar
+    TimeLabel As Label
+    seeking As Long             ' 位置のつまみを引いている（タイマーで動かさない）
+    shownSec As Long            ' TimeLabel に出している秒（変わったときだけ書き直す）
+    shownDur As Long
+    dragging As Long
+    dragX As Long
+    dragY As Long
+    dpiNow As Long              ' 窓の dpi
+    uiFontH As HFONT
+    listShown As Long           ' 一覧の部品に出している g_model.ListVer
+Public
+    Override Function WndProc(msg As DWord, wParam As WPARAM, lParam As LPARAM) As LRESULT
+        WndProc = 0
+        If OnMessage(msg, wParam, lParam) Then Exit Function
+        If msg = WM_CREATE Then OnCreate()
+        WndProc = Super.WndProc(msg, wParam, lParam)
+    End Function
+
+    ' 一覧・ボタン・メニュー・プレビューを Model に合わせる
+    Sub UpdateView()
+        If Handle = 0 Then Exit Sub
+        LoadList()
+        SetLabels()
+        SetEnables()
+        SetEnablesMovie(MovieAny())
+        MenuCheck(IDM_AUTO, IsAuto())
+        MenuCheck(IDM_HALFPAGE, g_halfPage)
+        InvalidateRect(Handle, 0, FALSE)
+    End Sub
+
+    ' 動画の 位置 と 長さ（ミリ秒）を、つまみと時間の表示に出す
+    Sub ShowMovieTime(pos As Long, dur As Long)
+        If seeking = 0 Then SeekBar.SetMax(dur) : SeekBar.SetPos(pos)
+        If pos \ 1000 = shownSec And dur \ 1000 = shownDur Then Exit Sub
+        shownSec = pos \ 1000 : shownDur = dur \ 1000
+        TimeLabel.SetCaption(MovieTimeText(pos, dur))
+    End Sub
+
+    Function IsAuto() As Long
+        IsAuto = AutoCheck.GetChecked()
+    End Function
+
+    ' h がファイルの一覧か
+    Function IsList(h As HWND) As Long
+        IsList = (h = FilesList.Handle)
+    End Function
+
+    ' 動かしたファイルのうち、動いた向きの先頭を見えるようにする
+    Sub ShowMoved(d As Long)
+        Dim i As Long, hit As Long
+        hit = -1
+        For i = 0 To g_model.Count() - 1
+            If g_model.IsSelected(i) <> 0 And (hit < 0 Or d > 0) Then hit = i
+        Next
+        If hit >= 0 Then FilesList.SetCaret(hit)
+    End Sub
+
+    Sub ToggleAuto()
+        AutoCheck.SetChecked(IsAuto() = 0)
+        AppUpdate()
+    End Sub
+
+    ' メニューから半ページずつ表示を切り替えた
+    Sub ToggleHalfPage()
+        SetHalfPage(g_halfPage = 0)
+        AppUpdate()
+    End Sub
+
+    Sub SetHalfPage(b As Long)
+        HalfCheck.SetChecked(b)
+        DoSetHalfPage(HalfCheck.GetChecked())
+    End Sub
+
+Private
+    Override Sub InitializeComponent()
+        dpiNow = GetDpiForSystem() As Long
+        Left = UiPx(80, dpiNow) : Top = UiPx(80, dpiNow)
+        Width = UiPx(OP_MIN_W, dpiNow) : Height = UiPx(OP_MIN_H, dpiNow)
+        Caption = "Viewer By 2nd Monitor 操作画面"
+        AddFiles()
+        AddPreview()
+        AddScreen()
+        AddRotate() : AddZoom()
+        AddPage()
+        AddMovie()
+    End Sub
+
+    ' 部品を載せる（場所は LayoutAll が決める。載せた順に Tab で移る）
+    Sub Add(ByRef c As Control, s As String)
+        c.Caption = s
+        AddControl(c)
+    End Sub
+
+    Sub AddFiles()
+        Add(FilesList, "")
+        Add(MoveUpButton, "上へ") : Add(MoveDownButton, "下へ")
+        Add(SelectAllButton, "全選択") : Add(DeselectButton, "選択解除")
+        Add(DeleteButton, "リストから削除") : Add(OpenButton, "追加...")
+    End Sub
+
+    Sub AddPreview()
+        Add(PreviewLabel, "表示プレビュー")
+        Add(FileInfoLabel, "") : Add(PageLabel, "") : Add(StatusLabel, "")
+    End Sub
+
+    Sub AddScreen()
+        Add(ScreenGroup, "スクリーン操作")
+        Add(ShowButton, "スクリーンに表示")
+        Add(CloseScreenButton, "表示終了")
+        Add(BackgroundButton, "背景表示")
+        Add(AutoCheck, "操作中に自動表示")
+    End Sub
+
+    Sub AddRotate()
+        Add(Rot000Button, "元の位置") : Add(Rot270Button, "左回転")
+        Add(Rot090Button, "右回転") : Add(Rot180Button, "180°回転")
+    End Sub
+
+    Sub AddZoom()
+        Add(ViewAllButton, "全体を表示") : Add(FitButton, "ウインドウ幅に合わせる")
+        Add(ZoomRateLabel, "")
+        Add(ZoomInButton, "拡大") : Add(ZoomOutButton, "縮小")
+    End Sub
+
+    Sub AddPage()
+        Add(FirstButton, "最初") : Add(PrevButton, "前へ")
+        Add(NextButton, "次へ") : Add(LastButton, "最後")
+        Add(HalfCheck, "半ページずつ表示")
+    End Sub
+
+    Sub AddMovie()
+        Add(PlayButton, "再生") : Add(PauseButton, "一時停止") : Add(StopButton, "停止")
+        Add(SeekBar, "") : Add(TimeLabel, "")
+    End Sub
+
+    ' 96 dpi の場所と大きさで部品を置く
+    Sub SetAt(ByRef c As Control, x As Long, y As Long, w As Long, h As Long)
+        c.SetBounds(UiPx(x, dpiNow), UiPx(y, dpiNow), UiPx(w, dpiNow), UiPx(h, dpiNow))
+    End Sub
+
+    ' 窓の大きさに合わせて並べる。広げた分（ex / ey）は、一覧の高さとプレビューに回す
+    Sub LayoutAll()
+        Dim cw As Long, ch As Long, ex As Long, ey As Long
+        ViewerClientSize(Handle, cw, ch)
+        ex = ViewerMax(UiUnpx(cw, dpiNow) - OP_CLIENT_W, 0)
+        ey = ViewerMax(UiUnpx(ch, dpiNow) - OP_CLIENT_H, 0)
+        LayoutFiles(ey)
+        LayoutPreview(ex, ey)
+        LayoutScreen(ey)
+        LayoutRotate(ex) : LayoutZoom(ex)
+        LayoutPage(ex) : LayoutMovie(ex)
+        MovieSync()
+        InvalidateRect(Handle, 0, TRUE)
+    End Sub
+
+    Sub LayoutFiles(ey As Long)
+        SetAt(FilesList, 8, 8, 220, 386 + ey)
+        SetAt(MoveUpButton, 8, 402 + ey, 108, 28)
+        SetAt(MoveDownButton, 120, 402 + ey, 108, 28)
+        SetAt(SelectAllButton, 8, 436 + ey, 108, 28)
+        SetAt(DeselectButton, 120, 436 + ey, 108, 28)
+        SetAt(DeleteButton, 8, 470 + ey, 108, 28)
+        SetAt(OpenButton, 120, 470 + ey, 108, 28)
+    End Sub
+
+    Sub LayoutPreview(ex As Long, ey As Long)
+        g_pvX = UiPx(PV_X, dpiNow) : g_pvY = UiPx(PV_Y, dpiNow)
+        g_pvW = UiPx(PV_W + ex, dpiNow) : g_pvHMax = UiPx(PV_HMAX + ey, dpiNow)
+        SetAt(PreviewLabel, PV_X, 8, PV_W + ex, 18)
+        SetAt(FileInfoLabel, PV_X, 28, PV_W + ex, 18)
+        SetAt(PageLabel, PV_X, PV_Y + PV_HMAX + ey + 6, PV_W + ex, 18)
+        SetAt(StatusLabel, 8, 504 + ey, 860 + ex, 18)
+    End Sub
+
+    Sub LayoutScreen(ey As Long)
+        SetAt(ScreenGroup, PV_X, 360 + ey, PV_W, 96)
+        SetAt(ShowButton, PV_X + 10, 382 + ey, 120, 30)
+        SetAt(CloseScreenButton, PV_X + 136, 382 + ey, 100, 30)
+        SetAt(BackgroundButton, PV_X + 242, 382 + ey, 100, 30)
+        SetAt(AutoCheck, PV_X + 12, 420 + ey, 200, 22)
+    End Sub
+
+    Sub LayoutRotate(ex As Long)
+        SetAt(Rot000Button, 680 + ex, 12, 110, 28)
+        SetAt(Rot270Button, 620 + ex, 44, 110, 28)
+        SetAt(Rot090Button, 740 + ex, 44, 110, 28)
+        SetAt(Rot180Button, 680 + ex, 76, 110, 28)
+    End Sub
+
+    Sub LayoutZoom(ex As Long)
+        SetAt(ViewAllButton, 620 + ex, 128, 100, 28)
+        SetAt(FitButton, 724 + ex, 128, 150, 28)
+        SetAt(ZoomRateLabel, 620 + ex, 164, 254, 18)
+        SetAt(ZoomInButton, 620 + ex, 186, 110, 28)
+        SetAt(ZoomOutButton, 740 + ex, 186, 110, 28)
+    End Sub
+
+    Sub LayoutPage(ex As Long)
+        SetAt(FirstButton, 620 + ex, 240, 58, 28)
+        SetAt(PrevButton, 682 + ex, 240, 58, 28)
+        SetAt(NextButton, 744 + ex, 240, 58, 28)
+        SetAt(LastButton, 806 + ex, 240, 58, 28)
+        SetAt(HalfCheck, 622 + ex, 270, 240, 22)
+    End Sub
+
+    Sub LayoutMovie(ex As Long)
+        SetAt(PlayButton, 620 + ex, 296, 80, 28)
+        SetAt(PauseButton, 704 + ex, 296, 80, 28)
+        SetAt(StopButton, 788 + ex, 296, 76, 28)
+        SetAt(SeekBar, 614 + ex, 330, 262, 30)
+        SetAt(TimeLabel, 620 + ex, 362, 254, 18)
+    End Sub
+
+    ' 窓の dpi に合わせて、文字を作り直す
+    Sub LoadFont()
+        Dim f As HFONT
+        dpiNow = UiDpi(Handle)
+        f = UiFont(dpiNow)
+        UiSetFonts(Handle, f)
+        If uiFontH <> 0 Then DeleteObject(uiFontH)
+        uiFontH = f
+    End Sub
+
+    Sub OnCreate()
+        SetMenu(Handle, MenuCreateBar())
+        DragAcceptFiles(Handle, TRUE)
+        SetWindowLongPtr(ZoomRateLabel.Handle, GWL_STYLE, (WS_CHILD Or WS_VISIBLE Or SS_CENTER) As LONG_PTR)
+        SetWindowLongPtr(PageLabel.Handle, GWL_STYLE, (WS_CHILD Or WS_VISIBLE Or SS_CENTER) As LONG_PTR)
+        SetWindowLongPtr(TimeLabel.Handle, GWL_STYLE, (WS_CHILD Or WS_VISIBLE Or SS_CENTER) As LONG_PTR)
+        shownSec = -1
+        UiSetIcon(Handle)
+        LoadFont()
+        LayoutAll()
+    End Sub
+
+    ' 扱ったら True
+    Function OnMessage(msg As DWord, wParam As WPARAM, lParam As LPARAM) As Long
+        OnMessage = TRUE
+        Select Case msg
+            Case WM_PAINT : OnPaint()
+            Case WM_COMMAND : OnCommand(wParam, lParam)
+            Case WM_DROPFILES : OpDropFiles(wParam As HANDLE)
+            Case WM_CLOSE : OnMessage = OnClose()
+            Case WM_ENDSESSION : If wParam Then SettingsSave()
+            Case WM_MOVIE_FAILED : OpWarn("この動画は開けませんでした。壊れているか、Windows が再生できない形式です。")
+            Case Else : OnMessage = OnWindowMessage(msg, wParam, lParam)
+        End Select
+    End Function
+
+    ' 閉じるのをやめるなら True
+    Function OnClose() As Long
+        OnClose = (SetCanClose() = 0)
+        If OnClose = 0 Then SettingsSave()
+    End Function
+
+    ' 窓の大きさ・モニター・dpi
+    Function OnWindowMessage(msg As DWord, wParam As WPARAM, lParam As LPARAM) As Long
+        OnWindowMessage = TRUE
+        Select Case msg
+            Case WM_SIZE : If wParam <> SIZE_MINIMIZED And uiFontH <> 0 Then LayoutAll()
+            Case WM_GETMINMAXINFO : OnMinMax(lParam)
+            Case WM_DPICHANGED : LoadFont() : UiApplyDpiRect(Handle, lParam) : LayoutAll()
+            Case WM_DISPLAYCHANGE : DisplayChanged()
+            Case WM_SETFOCUS : SetFocus(FilesList.Handle)
+            Case Else : OnWindowMessage = OnMouseMessage(msg, wParam, lParam)
+        End Select
+    End Function
+
+    Sub OnMinMax(lParam As LPARAM)
+        Dim p As *MINMAXINFO
+        If dpiNow = 0 Then Exit Sub
+        p = lParam As *MINMAXINFO
+        p->ptMinTrackSize.x = UiPx(OP_MIN_W, dpiNow)
+        p->ptMinTrackSize.y = UiPx(OP_MIN_H, dpiNow)
+    End Sub
+
+    Function OnMouseMessage(msg As DWord, wParam As WPARAM, lParam As LPARAM) As Long
+        OnMouseMessage = TRUE
+        Select Case msg
+            Case WM_LBUTTONDOWN : OnMouseDown(LOWORD(lParam), HIWORD(lParam))
+            Case WM_MOUSEMOVE : OnMouseMove(WheelX(lParam), WheelY(lParam))
+            Case WM_LBUTTONUP : OnMouseUp()
+            Case WM_MOUSEWHEEL : OnWheel(wParam, lParam)
+            Case Else : OnMouseMessage = OnMovieMessage(msg, wParam, lParam)
+        End Select
+    End Function
+
+    Function OnMovieMessage(msg As DWord, wParam As WPARAM, lParam As LPARAM) As Long
+        OnMovieMessage = TRUE
+        Select Case msg
+            Case WM_TIMER : If wParam = MOVIE_TIMER Then MovieTick()
+            Case WM_HSCROLL : OnSeek(LOWORD(wParam), lParam As HWND)
+            Case Else : OnMovieMessage = FALSE
+        End Select
+    End Function
+
+    ' 位置のつまみを動かした
+    Sub OnSeek(code As Long, h As HWND)
+        If h <> SeekBar.Handle Then Exit Sub
+        seeking = (code = TB_THUMBTRACK)
+        MovieSeek(SeekBar.GetPos())
+    End Sub
+
+    Sub OnPaint()
+        Dim ps As PAINTSTRUCT, hdc As HDC, x As Long, y As Long, w As Long, h As Long, hb As HBITMAP
+        hdc = BeginPaint(Handle, ps)
+        PreviewRect(x, y, w, h)
+        hb = RenderDoc(CurDoc(), w, h, g_model.BgColor)
+        BlitBitmap(hdc, hb, x, y, w, h)
+        DeleteObject(hb)
+        PaintPreviewFrame(hdc, x, y, w, h)
+        EndPaint(Handle, ps)
+    End Sub
+
+    Sub OnCommand(wParam As WPARAM, lParam As LPARAM)
+        If lParam = 0 Then
+            OpMenuCommand(LOWORD(wParam))
+        ElseIf lParam = FilesList.Handle Then
+            If HIWORD(wParam) = LBN_SELCHANGE Then OnListChange()
+        ElseIf HIWORD(wParam) = BN_CLICKED Then
+            OnButton(lParam As HWND)
+        End If
+    End Sub
+
+    ' 一覧で選んだものを Model に
+    Sub OnListChange()
+        Dim i As Long
+        For i = 0 To FilesList.Count() - 1
+            g_model.SetSelected(i, FilesList.GetSelected(i))
+        Next
+        AppUpdate()
+    End Sub
+
+    Sub OnButton(h As HWND)
+        If FileButton(h) Then Exit Sub
+        If ScreenButton(h) Then Exit Sub
+        If PageButton(h) Then Exit Sub
+        If ZoomButton(h) Then Exit Sub
+        If RotateButton(h) Then Exit Sub
+        If MovieButton(h) Then Exit Sub
+    End Sub
+
+    Function FileButton(h As HWND) As Long
+        FileButton = TRUE
+        If h = OpenButton.Handle Then OpOpenFiles(Handle) : Exit Function
+        If h = SelectAllButton.Handle Then g_model.SelectAll() : AppUpdate() : Exit Function
+        If h = DeselectButton.Handle Then g_model.DeselectAll() : AppUpdate() : Exit Function
+        If h = MoveUpButton.Handle Then OpMenuCommand(IDM_MOVEUP) : Exit Function
+        If h = MoveDownButton.Handle Then OpMenuCommand(IDM_MOVEDOWN) : Exit Function
+        If h = DeleteButton.Handle Then OpMenuCommand(IDM_DELETE) : Exit Function
+        FileButton = FALSE
+    End Function
+
+    Function ScreenButton(h As HWND) As Long
+        ScreenButton = TRUE
+        If h = ShowButton.Handle Then OpMenuCommand(IDM_SHOW) : Exit Function
+        If h = CloseScreenButton.Handle Then OpMenuCommand(IDM_CLOSESCREEN) : Exit Function
+        If h = BackgroundButton.Handle Then OpMenuCommand(IDM_BACKGROUND) : Exit Function
+        If h = AutoCheck.Handle Then AppUpdate() : Exit Function
+        ScreenButton = FALSE
+    End Function
+
+    Function PageButton(h As HWND) As Long
+        PageButton = TRUE
+        If h = FirstButton.Handle Then OpMenuCommand(IDM_FIRST) : Exit Function
+        If h = PrevButton.Handle Then OpMenuCommand(IDM_PREV) : Exit Function
+        If h = NextButton.Handle Then OpMenuCommand(IDM_NEXT) : Exit Function
+        If h = LastButton.Handle Then OpMenuCommand(IDM_LAST) : Exit Function
+        If h = HalfCheck.Handle Then DoSetHalfPage(HalfCheck.GetChecked()) : AppUpdate() : Exit Function
+        PageButton = FALSE
+    End Function
+
+    Function ZoomButton(h As HWND) As Long
+        Dim x As Long, y As Long, w As Long, ht As Long
+        ZoomButton = TRUE
+        PreviewRect(x, y, w, ht)
+        If h = ZoomInButton.Handle Then OpMenuCommand(IDM_ZOOMIN) : Exit Function
+        If h = ZoomOutButton.Handle Then OpMenuCommand(IDM_ZOOMOUT) : Exit Function
+        If h = FitButton.Handle Then DoFitWidth(w, ht) : AppUpdate() : Exit Function
+        If h = ViewAllButton.Handle Then DoSetRate(1.0) : AppUpdate() : Exit Function
+        ZoomButton = FALSE
+    End Function
+
+    Function RotateButton(h As HWND) As Long
+        RotateButton = TRUE
+        If h = Rot000Button.Handle Then OpMenuCommand(IDM_ROT000) : Exit Function
+        If h = Rot090Button.Handle Then OpMenuCommand(IDM_ROT090) : Exit Function
+        If h = Rot180Button.Handle Then OpMenuCommand(IDM_ROT180) : Exit Function
+        If h = Rot270Button.Handle Then OpMenuCommand(IDM_ROT270) : Exit Function
+        RotateButton = FALSE
+    End Function
+
+    Function MovieButton(h As HWND) As Long
+        MovieButton = TRUE
+        If h = PlayButton.Handle Then OpMenuCommand(IDM_PLAY) : Exit Function
+        If h = PauseButton.Handle Then OpMenuCommand(IDM_PAUSE) : Exit Function
+        If h = StopButton.Handle Then OpMenuCommand(IDM_STOP) : MovieTick() : Exit Function
+        MovieButton = FALSE
+    End Function
+
+    ' プレビューをつかむ
+    Sub OnMouseDown(mx As Long, my As Long)
+        Dim x As Long, y As Long, w As Long, h As Long
+        PreviewRect(x, y, w, h)
+        If HasDoc() = 0 Or mx < x Or my < y Or mx >= x + w Or my >= y + h Then Exit Sub
+        dragging = TRUE
+        dragX = mx : dragY = my
+        SetCapture(Handle)
+    End Sub
+
+    Sub OnMouseMove(mx As Long, my As Long)
+        Dim x As Long, y As Long, w As Long, h As Long, d As *DocFile
+        d = CurPic()
+        If dragging = 0 Or d = 0 Then Exit Sub
+        PreviewRect(x, y, w, h)
+        d->Zoom.DragBy(d->Ratio(), w, h, mx - dragX, my - dragY)
+        dragX = mx : dragY = my
+        AppUpdate()
+    End Sub
+
+    Sub OnMouseUp()
+        If dragging Then ReleaseCapture()
+        dragging = FALSE
+    End Sub
+
+    ' プレビューの上でホイール
+    Sub OnWheel(wParam As WPARAM, lParam As LPARAM)
+        Dim pt As POINTAPI, x As Long, y As Long, w As Long, h As Long
+        pt.x = WheelX(lParam) : pt.y = WheelY(lParam)
+        ScreenToClient(Handle, pt)
+        PreviewRect(x, y, w, h)
+        If pt.x < x Or pt.y < y Or pt.x >= x + w Or pt.y >= y + h Then Exit Sub
+        DoWheel(CurPic(), w, h, WheelDelta(wParam), pt.x - x, pt.y - y, (LOWORD(wParam) And MK_CONTROL) <> 0)
+        AppUpdate()
+    End Sub
+
+    ' 一覧の部品とメニューのリストを Model に合わせる（LB_SETSEL では LBN_SELCHANGE は来ない）
+    Sub LoadList()
+        Dim i As Long, d As *DocFile
+        If listShown <> g_model.ListVer Then ReloadList()
+        For i = 0 To g_model.Count() - 1
+            d = g_model.FileAt(i)
+            If (FilesList.GetSelected(i) <> 0) <> (d->Selected <> 0) Then FilesList.SetSelected(i, d->Selected)
+        Next
+    End Sub
+
+    ' ファイルが増えた・減った・並びが変わった（選び直すたびには作り直さない。一覧がちらつき、流した場所も戻るため）
+    Sub ReloadList()
+        Dim i As Long, d As *DocFile, top As Long
+        listShown = g_model.ListVer
+        top = FilesList.TopIndex()
+        FilesList.SetRedraw(FALSE)
+        FilesList.Clear()
+        For i = 0 To g_model.Count() - 1
+            d = g_model.FileAt(i)
+            FilesList.AddItem(ExtractFileName(d->Path()))
+        Next
+        FilesList.SetTopIndex(top)
+        FilesList.SetRedraw(TRUE)
+        MenuLoadList()
+    End Sub
+
+    Sub SetLabels()
+        Dim d As *DocFile, sw As Long, sh As Long
+        d = CurDoc()
+        FileInfoLabel.SetCaption("ファイル: なし")
+        If d <> 0 Then FileInfoLabel.SetCaption("ファイル: " + ExtractFileName(d->Path()))
+        PageLabel.SetCaption(PageText())
+        ZoomRateLabel.SetCaption(RateText())
+        g_screen.ClientSize(sw, sh)
+        StatusLabel.SetCaption("スクリーン: " + Str$(sw) + " x " + Str$(sh) + ScreenStateText())
+    End Sub
+
+    Sub SetEnables()
+        MenuEnable(IDM_DELETE, g_model.Count() > 0)
+        EnablePair(MoveUpButton, IDM_MOVEUP, g_model.CanMove(-1))
+        EnablePair(MoveDownButton, IDM_MOVEDOWN, g_model.CanMove(1))
+        MenuEnable(IDM_SETSAVE, g_model.Count() > 0)
+        MenuEnable(IDM_SETSAVEAS, g_model.Count() > 0)
+        EnablePair(FirstButton, IDM_FIRST, CanPrevious())
+        EnablePair(PrevButton, IDM_PREV, CanPrevious())
+        EnablePair(NextButton, IDM_NEXT, CanNext())
+        EnablePair(LastButton, IDM_LAST, CanNext())
+        MenuEnable(IDM_PAGE, CanPrevious() Or CanNext())
+        EnablePair(ZoomInButton, IDM_ZOOMIN, CanZoomIn())
+        EnablePair(ZoomOutButton, IDM_ZOOMOUT, CanZoomOut())
+        SetEnablesDoc(HasDoc())
+    End Sub
+
+    Sub SetEnablesDoc(b As Long)
+        MenuEnable(IDM_ZOOMRATE, b)
+        FitButton.SetEnabled(b) : ViewAllButton.SetEnabled(b)
+        EnablePair(Rot000Button, IDM_ROT000, b)
+        EnablePair(Rot090Button, IDM_ROT090, b)
+        EnablePair(Rot180Button, IDM_ROT180, b)
+        EnablePair(Rot270Button, IDM_ROT270, b)
+    End Sub
+
+    Sub SetEnablesMovie(b As Long)
+        EnablePair(PlayButton, IDM_PLAY, b)
+        EnablePair(PauseButton, IDM_PAUSE, b)
+        EnablePair(StopButton, IDM_STOP, b)
+        If SeekBar.Enabled <> b Then SeekBar.SetEnabled(b)
+        If b = 0 Then TimeLabel.SetCaption("") : shownSec = -1 : SeekBar.SetPos(0)
+    End Sub
+
+    Sub EnablePair(ByRef c As Control, id As Long, b As Long)
+        ' 押していたボタンが使えなくなったら、キーが効かなくならないよう一覧に移る
+        If b = 0 And GetFocus() = c.Handle Then SetFocus(FilesList.Handle)
+        If c.Enabled <> b Then c.SetEnabled(b)
+        MenuEnable(id, b)
+    End Sub
+End Class

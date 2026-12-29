@@ -1,0 +1,139 @@
+' ============================================================
+' project1 - Viewer By 2nd Monitor（ViewerBy2nd の Viewer.lpr 相当）
+'
+' 操作画面で画像・PDF・動画を選び、2 台目のモニターのスクリーンに映す。
+' 初めて起動したとき、モニターが 2 台以上あれば、スクリーンはメインでないモニターの全画面になる。
+'
+' 要るもの: exe と同じフォルダに 64bit の pdfium.dll（第三者のライブラリーなので同梱していない。無いと起動しない）
+'   このフォルダの get_pdfium.ps1 を 1 回実行すると、ダウンロードしてこのフォルダに置く:
+'     powershell -ExecutionPolicy Bypass -File get_pdfium.ps1
+'     （exe が別のフォルダにあるときは -Destination <フォルダ> を付ける）
+'   手で入れるなら、https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium/7401 の
+'   pdfium-win-x64.tgz を展開し、中の bin\pdfium.dll を置く（動作を確かめた版は 142.0.7401.0）
+'   exe と一緒に配るときは、ライセンス文（pdfium-licenses フォルダ。.tgz では LICENSE と licenses）も添える
+'   （画像は Windows の GDI+・WIC・Direct2D（SVG）、動画は Windows の MFPlay）
+'
+' Build:
+'   actba64.exe samples\viewerby2nd\project1.abp -o samples\viewerby2nd\viewerby2nd.exe
+'   （Windows の 64bit のみ。GDI+・pdfium・MFPlay を使うので -linux / -actba32 は通らない）
+'
+' launcher.abp は、pdfium.dll があるかを見てからこのビューアーを起動するランチャー。
+'
+' exe の隣に viewerby2nd.exe.manifest を置くと、ボタンなどが新しい見た目になる
+' （配る一式は store\make_dist.ps1 が作る）。
+'
+' 設定（モニター・全画面・窓の場所・背景色・ファイルの一覧）は %LOCALAPPDATA%\ViewerBy2nd の
+' settings.ini に、操作画面を閉じるときに書き、次に起動したときに戻す（Settings.sbp）。
+'
+' 一覧の並びとファイルごとのページ・回転・拡大は、「発表セット」（*.vb2set）に保存して開き直せる（PresentSet.sbp）。
+'
+' Lazarus 版にあってまだ無いもの: 背景画像、操作画面の大きさの切り替え（スリム / 最小）。
+' ============================================================
+
+#resource "viewerby2nd.rc"           ' アイコンと版の情報（アイコンを作り直すときは tools\make_icon.py）
+
+#include <Forms.sbp>
+#include "Version.sbp"
+#include "ViewerApi.sbp"
+#include "Ui.sbp"
+#include "Gdip.sbp"
+#include "Wic.sbp"
+#include "D2d.sbp"
+#include "Svg.sbp"
+#include "Pdfium.sbp"
+#include "FileTypes.sbp"
+#include "Movie.sbp"
+#include "Zoom.sbp"
+#include "DocFile.sbp"
+#include "Model.sbp"
+#include "Monitors.sbp"
+#include "ListBox.sbp"
+#include "TrackBar.sbp"
+#include "ScreenForm.abp"
+#include "InputForm.abp"
+#include "OperationMenu.sbp"
+#include "OperationForm.abp"
+
+Dim g_model As ViewerModel
+Dim g_screen As ScreenForm
+Dim g_op As OperationForm
+Dim g_input As InputForm
+
+#include "ModelOps.sbp"
+#include "MovieView.sbp"
+#include "OperationActions.sbp"
+#include "OpenFiles.sbp"
+#include "Settings.sbp"
+#include "PresentSet.sbp"
+#include "Display.sbp"
+#include "Keys.sbp"
+
+AppStart()
+AppRun()
+AppEnd()
+
+Sub AppStart()
+    Application.Initialize()
+    UiInit()
+    AppStartLibraries()
+    MonitorsLoad()
+    SettingsLoad()
+    AppStartWindows()
+    MovieInit()
+    If OpOpenArgSet() = 0 Then SettingsLoadFiles()
+    OpOpenArgs()
+End Sub
+
+' GDI+・pdfium と、つまみ（トラックバー）の部品
+Sub AppStartLibraries()
+    Dim ic As INITCOMMONCONTROLSEX
+    ic.dwSize = SizeOf(INITCOMMONCONTROLSEX)
+    ic.dwICC = ICC_BAR_CLASSES
+    InitCommonControlsEx(ic)
+    CoInitializeEx(0, 2)            ' COINIT_APARTMENTTHREADED（WIC と MFPlay）
+    GdipInit()
+    FPDF_InitLibrary()
+End Sub
+
+' スクリーンを出し（設定が無ければ、2 台目があればそこの全画面）、操作画面を前に出す
+Sub AppStartWindows()
+    g_screen.Monitor = SettingsMonitor()
+    SettingsPlaceScreen()
+    g_screen.Show()
+    If SettingsFullScreen() Then g_screen.SetFullScreen(TRUE)
+    UiSetIcon(g_screen.Handle)
+    g_op.Show()
+    MenuCheckMonitor(g_screen.Monitor)
+End Sub
+
+Sub AppEnd()
+    MovieDone()
+    g_model.Clear()
+    FPDF_DestroyLibrary()
+    GdipDone()
+    CoUninitialize()
+End Sub
+
+' Model が変わった。操作画面とスクリーンを合わせる（自動表示なら選んだものをスクリーンへ）
+Sub AppUpdate()
+    If g_op.IsAuto() Then
+        g_model.View()
+        If g_screen.IsShown() = 0 Then g_screen.Show()
+    End If
+    MovieSync()
+    g_op.UpdateView()
+    g_screen.Refresh()
+    UiKeepAwake(g_screen.IsShown() <> 0 And g_model.ViewFile() <> 0)
+End Sub
+
+' スクリーンの大きさが変わった（プレビューの縦横の比を合わせる）
+Sub AppScreenResized()
+    MovieSync()
+    g_op.UpdateView()
+End Sub
+
+' 操作画面を前に出す
+Sub AppShowOperation()
+    ShowWindow(g_op.Handle, SW_RESTORE)
+    SetForegroundWindow(g_op.Handle)
+End Sub
