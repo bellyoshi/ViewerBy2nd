@@ -1,8 +1,9 @@
 ﻿# make_dist.ps1 - ViewerBy2nd の配る一式を作る（Store には送らない）
 #
-#   powershell -ExecutionPolicy Bypass -File store\make_dist.ps1 [-Compiler <actba64.exe>] [-OutDir <dir>]
+#   powershell -ExecutionPolicy Bypass -File src\store\make_dist.ps1 [-Compiler <actba64.exe>] [-OutDir <dir>]
 #
-# 先に get_pdfium.ps1 で、サンプルのフォルダに pdfium.dll を置いておく。
+# コンパイラーは -Compiler か環境変数 ACTBA64 で渡す（VERSIONINFO に対応した ActBa64。v0.3.9 より後）。
+# 先に get_pdfium.ps1 で、src に pdfium.dll を置いておく。できるものは build\viewerby2nd に入る。
 
 param(
     [string]$Compiler,
@@ -11,22 +12,18 @@ param(
 
 $ErrorActionPreference = "Stop"
 $sample = Split-Path -Parent $PSScriptRoot
-$actba = (Resolve-Path (Join-Path $sample "..\..")).Path
-$repo = (Resolve-Path (Join-Path $actba "..\..")).Path
-if (-not $Compiler) { $Compiler = Join-Path $actba "bin\stage2\actba64.exe" }
-if (-not $OutDir) { $OutDir = Join-Path $actba "bin\viewerby2nd" }
+$repo = Split-Path -Parent $sample
+if (-not $Compiler) { $Compiler = $env:ACTBA64 }
+if (-not $Compiler) { Write-Host "-Compiler か環境変数 ACTBA64 で、actba64.exe を渡してください"; exit 2 }
+if (-not $OutDir) { $OutDir = Join-Path $repo "build\viewerby2nd" }
 
 $pdfium = Join-Path $sample "pdfium.dll"
 foreach ($f in $Compiler, $pdfium) {
     if (-not (Test-Path -LiteralPath $f)) { Write-Host "ありません: $f"; exit 2 }
 }
 
-# get_pdfium.ps1 が置いた文を使う。無ければ、同じ版（7401）のものがリポジトリーにある
 $licenses = Join-Path $sample "pdfium-licenses"
-if (-not (Test-Path -LiteralPath $licenses)) {
-    if ((Get-Item -LiteralPath $pdfium).VersionInfo.FileVersion -ne "142.0.7401.0") { Write-Host "pdfium-licenses がありません"; exit 2 }
-    $licenses = Join-Path $repo "licenses\pdfium"
-}
+if (-not (Test-Path -LiteralPath $licenses)) { Write-Host "pdfium-licenses がありません。pdfium.dll を消して get_pdfium.ps1 をやり直してください"; exit 2 }
 
 New-Item -ItemType Directory -Force -Path (Join-Path $OutDir "pdfium-licenses") | Out-Null
 & $Compiler (Join-Path $sample "project1.abp") -o (Join-Path $OutDir "viewerby2nd.exe")
@@ -43,6 +40,6 @@ Copy-Item -LiteralPath $pdfium -Destination $OutDir -Force
 Copy-Item -LiteralPath (Join-Path $sample "viewerby2nd.exe.manifest") -Destination $OutDir -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "README.txt") -Destination $OutDir -Force
 Copy-Item -LiteralPath (Join-Path $repo "LICENSE") -Destination (Join-Path $OutDir "LICENSE.txt") -Force
-Get-ChildItem -LiteralPath $licenses -File | Where-Object Name -ne "README.md" | Copy-Item -Destination (Join-Path $OutDir "pdfium-licenses") -Force
+Get-ChildItem -LiteralPath $licenses -File | Copy-Item -Destination (Join-Path $OutDir "pdfium-licenses") -Force
 Write-Host "できました: $OutDir"
 exit 0

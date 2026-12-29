@@ -1,6 +1,6 @@
 ﻿# make_msix.ps1 - make_dist.ps1 の一式から MSIX を作る（署名しない。Store には送らない）
 #
-#   powershell -ExecutionPolicy Bypass -File store\make_msix.ps1 [-Compiler <actba64.exe>] [-OutDir <dir>]
+#   powershell -ExecutionPolicy Bypass -File src\store\make_msix.ps1 [-Compiler <actba64.exe>] [-OutDir <dir>]
 #
 # <OutDir>\viewerby2nd.msix と、同じ中身のフォルダー <OutDir>\layout ができる。
 # 手元で試すには（開発者モードが要る）: Add-AppxPackage -Register <OutDir>\layout\AppxManifest.xml
@@ -20,7 +20,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $sample = Split-Path -Parent $PSScriptRoot
-if (-not $OutDir) { $OutDir = Join-Path (Resolve-Path (Join-Path $sample "..\..")).Path "bin\viewerby2nd_msix" }
+if (-not $OutDir) { $OutDir = Join-Path (Split-Path -Parent $sample) "build\viewerby2nd_msix" }
 $layout = Join-Path $OutDir "layout"
 $msix = Join-Path $OutDir "viewerby2nd.msix"
 

@@ -14,7 +14,7 @@
 '   （画像は Windows の GDI+・WIC・Direct2D（SVG）、動画は Windows の MFPlay）
 '
 ' Build:
-'   actba64.exe samples\viewerby2nd\project1.abp -o samples\viewerby2nd\viewerby2nd.exe
+'   actba64.exe src\project1.abp -o src\viewerby2nd.exe
 '   （Windows の 64bit のみ。GDI+・pdfium・MFPlay を使うので -linux / -actba32 は通らない）
 '
 ' launcher.abp は、pdfium.dll があるかを見てからこのビューアーを起動するランチャー。

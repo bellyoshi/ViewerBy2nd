@@ -12,8 +12,8 @@
 ' launcher.exe は、viewerby2nd.exe・pdfium.dll・get_pdfium.ps1 と同じフォルダに置く。
 '
 ' Build:
-'   actba64.exe samples\viewerby2nd\project1.abp -o samples\viewerby2nd\viewerby2nd.exe
-'   actba64.exe samples\viewerby2nd\launcher.abp -o samples\viewerby2nd\launcher.exe
+'   actba64.exe src\project1.abp -o src\viewerby2nd.exe
+'   actba64.exe src\launcher.abp -o src\launcher.exe
 '   （Windows の 64bit のみ）
 ' ============================================================
 

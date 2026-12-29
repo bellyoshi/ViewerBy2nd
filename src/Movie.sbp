@@ -6,7 +6,7 @@
 ' MoviePlayer は子窓を 1 つ持ち、プレーヤーはそこに映す。
 '
 ' COM のインターフェースは、本体の無い Virtual を vtable の順に並べたクラスで書く
-' （samples/Kame64Ico/WicLoad.sbp と同じ）。名前は vtable には関係ないので、
+' （ActBa64 の samples/Kame64Ico/WicLoad.sbp と同じ）。名前は vtable には関係ないので、
 ' Play / Stop などは、言語の言葉とぶつからないよう頭に M を付けてある。
 ' ============================================================
 

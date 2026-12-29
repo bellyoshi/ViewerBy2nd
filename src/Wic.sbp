@@ -6,7 +6,7 @@
 ' 32 ビット BGRA に変えてから、GDI+ が持つ Bitmap に写すので、あとは JPEG などと同じに
 ' 回したり拡大したりできる。COM は project1.abp の AppStartLibraries が初期化する。
 '
-' COM のインターフェースは samples/Kame64Ico/WicLoad.sbp と同じ書き方（本体の無い Virtual を
+' COM のインターフェースは ActBa64 の samples/Kame64Ico/WicLoad.sbp と同じ書き方（本体の無い Virtual を
 ' vtable の順に並べる）。パスは UTF-8 から UTF-16 にするので、日本語のパスも読める。
 ' ============================================================
 

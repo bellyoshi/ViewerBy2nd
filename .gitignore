@@ -1,0 +1,8 @@
+# ビルドの結果と、get_pdfium.ps1 が置くもの
+/build/
+*.exe
+*.dll
+/src/pdfium-licenses/
+
+# 設定
+settings.ini
